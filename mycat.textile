@@ -1,1 +1,383 @@
-mycat
+MyCat 术语简介
+切分
+逻辑上的切分. 在物理层面,是使用多库[database],多表[table]实现的切分
+
+纵向切分
+把一个数据库切分成多个数据库,配置方便
+只能实现两张表的表连接查询.
+将一张表中的数据，分散到若干个database 的同结构表中。多个表的数据的集合是当前表格的数据。
+
+横向切分
+把一个表切分成多个表,相比纵向切分配置麻烦
+无法实现表连接查询.
+将一张表的字段，分散到若干张表中，将若干表连接到一起，才是当前表的完整数据。
+
+逻辑库
+Mycat 中定义的database.是逻辑上存在的.但是物理上未必存在.
+主要是针对纵向切分提供的概念.
+访问MyCat，就是将MyCat 当做MySQL 使用。
+Db 数据库是MyCat 中定义的database。通过SQL 访问MyCat 中的db 库的时候,对应的是MySQL 中的db1，db2，db3 三个库。物理上的database 是db1，db2，db3.逻辑上的database 就是db。
+
+逻辑表
+Mycat 中定义的table.是逻辑上存在,物理上未必存在.
+主要是针对横向切分提供的概念
+MyCat 中的表格table，其字段分散到MySQL 数据库的表格table1,table2,table3 中。
+
+Mycat 默认端口是 8066
+
+数据主机- dataHost
+物理MySQL 存放的主机地址.可以使用主机名,IP,域名定义.
+
+数据节点- dataNode
+物理的database 是什么.数据保存的物理节点就是database.
+
+分片规则
+当控制数据的时候,如何访问物理database 和table.
+就是访问dataHost 和dataNode 的算法.
+在Mycat 处理具体的数据CRUD 的时候,如何访问dataHost 和dataNode 的算法.如:哈希算法,crc16 算法等.
+
+3 Mycat 搭建
+3.1安装JDK： 略
+3.2主从备份搭建完成
+3.3安装mycat： 解压缩: tar -zxf mycat-xxxx.tar.gz
+3.4 Master 提供可被Mycat 访问的用户
+	在Mycat 中通过Master 数据库的root 用户访问Master 数据库.
+	grant all privileges on *.* to ‘username’@’ip’ identified by ‘password’ with grant option;
+	grant all privileges on *.* to 'mycat'@'%' identified by 'mycat' with grant option;
+3.5上传mycat
+	Mycat-server-1.6-RELEASE-20161028204710-linux.tar.gz
+3.6解压缩
+	tar -zxf Mycat-server-1.6-RELEASE-20161028204710-linux.tar.gz
+3.7Mycat 配置文件详解
+	Mycat 所有的配置文件,都在应用的conf 目录中.
+3.7.1 rule.xml
+	用于定义分片规则的配置文件.
+主要是查看.很少修改.
+mycat 默认的分片规则: 以500 万为单位,实现分片规则.
+逻辑库A 对应dataNode - db1 和db2. 1-500 万保存在db1 中, 500 万零1 到1000 万保存在db2 中,1000 万零1 到1500 万保存在db1 中.依次类推.
+
+<tableRule name="auto-sharding-long">
+	<rule>
+		<columns>id</columns>
+		<algorithm>rang-long</algorithm>
+	</rule>
+</tableRule>
+crc32slot 规则: 在CRUD 操作时,根据具体数据的crc32 算法计算,数据应该保存在哪一个dataNode 中. 算法类似模运算.
+<tableRule name="crc32slot">
+	<rule>
+		<columns>id</columns>
+		<algorithm>crc32slot</algorithm>
+	</rule>
+</tableRule>
+
+3.7.2 schema.xml
+	用于定义逻辑库和逻辑表的配置文件.在配置文件中可以定义读写分离,逻辑库,逻辑表,dataHost,dataNode 等信息.
+配置文件解释:
+3.7.2.1 标签 schema: 配置逻辑库的标签
+3.7.2.1.1 属性name: 逻辑库名称
+3.7.2.1.2 属性checkSQLschema: 是否检测SQL 语法中的schema 信息.
+	如: Mycat 逻辑库名称A, dataNode 名称B
+	SQL : select * from A.table;
+	checkSQLschema 值是true, Mycat 发送到数据库的SQL 是select * from table;
+	checkSQLschema 值是false,Mycat 发送的数据库的SQL 是select * from A.table;
+
+3.7.2.1.3 sqlMaxLimit
+	Mycat 在执行SQL 的时候,如果SQL 语法中没有limit 子句.自动增加limit 子句. 避免一次性得到过多的数据,影响效率. limit 子句的限制数量默认配置为100.如果SQL 中有具体的limit子句,当前属性失效.
+	SQL : select * from table;  mycat 解析后: select * from table limit 100
+	SQL : select * from table limit 10;  mycat 不做任何操作修改.
+
+3.7.2.2 标签 table
+	定义逻辑表的标签，如果需要定义多个逻辑表，编写多个 table 标签。要求逻辑表的表名和物理表（MySQL 数据库中真实存在的表）的表名一致。
+3.7.2.2.1 属性name: 逻辑表名
+3.7.2.2.2 属性 dataNode
+	数据节点名称. 配置文件中后续需要定义的标签（即物理数据库中的 database 名称）. 多个名称使用逗号分隔. 多个database 定义后，代表分库。
+3.7.2.2.3 属性 rule
+	分片规则名称.具体的规则名称参考rule.xml 配置文件.
+	SQL 语句发送到Mycat 中后，Mycat 如何计算，应该将当期的SQL 发送到哪一个物理数据库管理系统或物理database 中。
+
+3.7.2.3 标签 dataNode: 定义数据节点的标签， 定义具体的物理database 信息的。
+3.7.2.3.1 属性name: 数据节点名称, 是定义的逻辑名称,对应具体的物理数据库database
+3.7.2.3.2 属性dataHost: 引用 dataHost 标签的name 值,代表使用的物理数据库所在位置和配置信息.
+3.7.2.3.3 属性database: 在dataHost 物理机中,具体的物理数据库 database 名称.
+
+3.7.2.4 dataHost 标签: 定义数据主机的标签， 就是物理MYSQL 真实安装的位置。
+3.7.2.4.1 属性name: 定义逻辑上的数据主机名称
+3.7.2.4.2 属性maxCon/minCon: 最大连接数, max connections, 最小连接数, min connections
+3.7.2.4.3 属性dbType: 数据库类型: mysql 数据库
+3.7.2.4.4 属性dbDriver: 数据库驱动类型, native,使用mycat 提供的本地驱动.
+
+3.7.2.5 dataHost 子标签 writeHost 写数据的数据库定义标签. 实现读写分离操作.
+3.7.2.5.1 属性host: 数据库命名
+3.7.2.5.2 属性url: 数据库访问路径
+3.7.2.5.3 属性user: 数据库访问用户名
+3.7.2.5.4 属性password: 访问用户密码
+
+3.7.2.6 测试配置文件
+<?xml version="1.0"?>
+<!DOCTYPE mycat:schema SYSTEM "schema.dtd">
+<mycat:schema xmlns:mycat="http://io.mycat/">
+	<schema name="TESTDB" checkSQLschema="false" sqlMaxLimit="100">
+		<table name="t_user" dataNode="dn1,dn2,dn3" rule="crc32slot" />
+	</schema>
+	<dataNode name="dn1" dataHost="localhost1" database="db1" />
+	<dataNode name="dn2" dataHost="localhost1" database="db2" />
+	<dataNode name="dn3" dataHost="localhost1" database="db3" />
+	<dataHost name="localhost1" maxCon="1000" minCon="10" balance="0" writeType="0" dbType="mysql" dbDriver="native" switchType="1" slaveThreshold="100">
+		<heartbeat>select user()</heartbeat>
+		<writeHost host="hostM1" url="192.168.11.138:3306" user="root" password="root"/>
+	</dataHost>
+</mycat:schema>
+
+3.7.3 server.xml 配置Mycat 服务信息的.
+如: Mycat 中的用户,用户可以访问的逻辑库,可以访问的逻辑表,服务的端口号等.
+常见修改内容:
+<property name="serverPort">8066</property> <!-- Mycat 服务端口号-->
+<property name="managerPort">9066</property><!-- Mycat 管理端口号-->
+<user name="root"><!-- mycat 用户名-->
+	<property name="password">密码</property>
+	<property name="schemas">用户可访问逻辑库名</property>
+	<!-- 表级DML 权限设置-->
+	<!-- 不检查权限
+	<privileges check="false">
+		<schema name="逻辑库名" dml="0110" >
+			<table name="逻辑表名" dml="0000"></table>
+			<table name="tb02" dml="1111"></table>
+		</schema>
+	</privileges>
+	-->
+</user>
+<user name="user"><!-- 其他用户名-->
+	<property name="password">密码</property>
+	<property name="schemas">可访问逻辑库名</property>
+	<property name="readOnly">是否只读</property>
+</user>
+
+3.7.4 启动Mycat 命令: bin/mycat start
+3.7.5 停止命令: bin/mycat stop
+3.7.6 重启命令: bin/mycat restart
+3.7.7 查看Mycat 状态: bin/mycat status
+3.7.8 访问方式: 可以使用命令行访问或客户端软件访问.
+3.7.8.1 命令行访问方式
+	mysql -u 用户名-p 密码-hmycat 主机IP -P8066
+	链接成功后,可以当做MySQL 数据库使用.
+	访问成功后，不能直接使用。因为Mycat 只能访问MYSQL 的schema（database），不能自动创建逻辑库对应的物理库。且不能自动创建逻辑表对应的物理表。必须人工链接master 数据库，手动创建database。
+	表格可以在mycat 控制台创建。注意：在mycat 控制台创建的表，必须是schema.xml配置文件中定义过的逻辑表。启动后，经过测试，crc32slot 分片规则无效，执行DML 语句的时候只能识别db1 和db2。DDL 语句，可以识别db3。
+	修改conf/rule.xml 配置文件，找标签
+	<function name="crc32slot" class="io.mycat.route.function.PartitionByCRC32PreSlot">
+		<property name="count">2</property><!-- 要分片的数据库节点数量，必须指定，否则没法分片-->
+	</function>
+	修改count 参数。修改为对应的物理database 数量。
+3.7.9 访问约束
+3.7.9.1 表约束: 不能创建未在schema.xml 中配置的逻辑表
+3.7.9.2 DML 约束
+	尤其是新增: 必须在insert into 语法后携带所有的字段名称.至少携带主键名称.
+	因为分片规则,绝大多数都是通过主键字段计算数据分片规则的.
+3.7.10 查看Mycat 日志
+	logs/wrapper.log
+	日志中记录的是所有的mycat 操作. 查看的时候主要看异常信息caused by 信息
+
+三、MyCat 配置读写分离
+1 MySQL 主从备份
+1.1主从备份概念
+	什么是主从备份: 就是一种主备模式的数据库应用.
+	主库(Master)数据与备库(Slave)数据完全一致.实现数据的多重备份, 保证数据的安全.可以在Master[InnoDB]和Slave[MyISAM]中使用不同的数据库引擎,实现读写的分离
+1.1.1 MySQL5.5 版本后本身支持主从备份
+	在老旧版本的MySQL 数据库系统中,不支持主从备份,需要安装额外的RPM 包.
+	如果需要安装RPM,只能在一个位置节点安装.
+1.1.2 主从备份目的
+1.1.2.1 实现主备模式: 保证数据的安全. 尽量避免数据丢失的可能.
+1.1.2.2 实现读写分离: 使用不同的数据库引擎,实现读写分离.提高所有的操作效率.InnoDB 使用DML 语法操作. MyISAM 使用DQL 语法操作.
+1.1.3 主从备份效果
+1.1.3.1 主库操作同步到备库
+	所有对Master 的操作,都会同步到Slave 中.
+	如果Master 和Salve 天生上环境不同,那么对Master 的操作,可能会在Slave 中出现错误
+	如: 在创建主从模式之前,Master 有database : db1, db2, db3. Slave有database:db1,db2.创建主从模式.现在的情况Master和Slave天生不同.主从模式创建成功后,在Master中drop database db3. Slave中抛出数据库SQL 异常. 后续所有的命令不能同步.
+	一旦出现错误. 只能重新实现主从模式.
+1.2安装MySQL
+略过.
+1.3主从备份配置
+	主要操作Master 和Slave 中的配置文件和DBMS 的配置.
+	配置文件: 定义主从模式的基础信息. 如: 日志, 命令等.
+	DBMS 配置: 提供主从访问的用户,基础信息[Master 和Slave 的位置,用户名,密码,日志文件名等]等.
+	建议：建立主从备份的多个MySQL，最好原始环境一致。Database，table，data 完全一致。
+1.3.1 Master[主库]配置
+1.3.1.1 修改Master 配置文件/etc/my.cnf
+	在修改前建议复制一份备份文件.修改后的my.cnf 配置文件,参考资料中的my.cnf 文件内容.
+1.3.1.1.1 server-id
+	本环境中server-id 是1
+	MySQL 服务唯一标识,唯一标识是数字,自然数
+1.3.1.1.1.1 单机使用：server-id 任意配置,只要是数字即可
+1.3.1.1.1.2 主从使用：server-id Master 唯一标识数字必须小于Slave 唯一标识数字.
+1.3.1.1.2 log_bin
+	本环境中log_bin 值: master_log
+	日志文件命名, 开启日志功能。此日志是命令日志。就是记录主库中执行的所有的SQL命令的。
+1.3.1.1.2.1 开启日志：MySQL 的log_bin 不是执行日志,状态日志. 是操作日志.就是在DBMS 中所有的SQL 命令,log_bin 日志不是必要的.只有配置主从备份时才必要。
+1.3.1.1.2.2 日志文件配置
+	变量的值就是日志文件名称.是日志文件名称的主体.
+	MySQL 数据库自动增加文件名后缀和文件类型.
+1.3.1.2 重启MySQL
+	service mysqld restart
+1.3.1.3 配置Master
+1.3.1.3.1 访问MySQL
+	mysql -uusername -ppassword
+1.3.1.3.2 创建用户
+	在MySQL 数据库中,为不存在的用户授权,就是同步创建用户并授权.此用户是从库访问主库使用的用户,ip 地址不能写为%. 因为主从备份中,当前创建的用户,是给从库Slave 访问主库Master使用的.用户必须有指定的访问地址.不能是通用地址.
+	grant all privileges on *.* to ‘username’@’ip’ identified by ‘password’ with grant option;
+	flush privileges;
+	grant all privileges on *.* to 'slave'@'192.168.199.133' identified by 'slave' with grant option;
+	flush privileges;
+1.3.1.3.3 查看用户
+	use mysql;
+	select host, name from user;
+1.3.1.3.4 查看Master 信息
+	show master status;
+
+1.3.2 Slave[从库]配置
+1.3.2.1 修改Slave 配置文件/etc/my.cnf
+1.3.2.1.1 server_id 唯一标识, 本环境中配置为: 2
+1.3.2.1.2 log_bin 可以使用默认配置, 也可以注释.
+1.3.2.2 可选: 修改uuid
+	主从模式要求多个MySQL 物理名称不能相同. 即按装MySQL 过程中Linux 自动生成的物理标志. 唯一物理标志命名为uuid. 保存位置是MySQL 数据库的数据存放位置. 默认为/var/lib/mysql 目录中. 文件名是auto.cnf.修改auto.cnf 文件中的uuid 数据. 随意修改,不建议改变数据长度.建议改变数据内容.
+	/var/lib/mysql/auto.cnf
+1.3.2.3 重启MySQL 服务
+	service mysqld restart
+1.3.2.4 配置Slave
+1.3.2.4.1 访问mysql
+	mysql -uusername -ppassword
+1.3.2.4.2 停止Slave 功能
+	stop slave
+1.3.2.4.3 配置主库信息
+	需要修改的数据是依据Master 信息修改的. ip 是Master 所在物理机IP. 用户名和密码是Master 提供的Slave 访问用户名和密码. 日志文件是在Master 中查看的主库信息提供的.在Master 中使用命令show master status 查看日志文件名称.
+	change master to master_host=’ip’, master_user=’username’, master_password=’password’,master_log_file=’log_file_name’;
+	change master to master_host='192.168.199.212', master_user='slave', master_password='slave', master_log_file='master_log.000001';
+1.3.2.4.4 启动Slave 功能
+	start slave;
+1.3.2.4.5 查看Slave 配置
+show slave status \G;
+
+
+2 MyCat 读写分离配置
+修改conf/schema.xml 配置文件，下述内容中，红色部分为重点内容。
+<?xml version="1.0"?>
+<!DOCTYPE mycat:schema SYSTEM "schema.dtd">
+<mycat:schema xmlns:mycat="http://io.mycat/">
+	<schema name="TESTDB" checkSQLschema="false" sqlMaxLimit="100">
+		<table name="t_user" dataNode="dn1,dn2,dn3" rule="crc32slot" />
+	</schema>
+	<dataNode name="dn1" dataHost="localhost1" database="db1" />
+	<dataNode name="dn2" dataHost="localhost1" database="db2" />
+	<dataNode name="dn3" dataHost="localhost1" database="db3" />
+	<dataHost name="localhost1" maxCon="1000" minCon="10"  balance="1"  writeType="0" dbType="mysql" dbDriver="native" switchType="1" slaveThreshold="100">
+		<heartbeat>select user()</heartbeat>
+		<writeHost host="hostM1" url="192.168.11.138:3306" user="root"	password="root">
+			<readHost host="hostS2" url="192.168.1.139:3306" user="root" password="root" />
+		</writeHost>
+	</dataHost>
+</mycat:schema>
+
+四、MyCat 配置数据库集群(主节点互为主从关系)
+	所有的集群配置，都必须配置多主多从模式。即多个master 节点相互之间配置主从。
+	如：master1 和slave1 为第一组主从，master2 和slave2 为第二组主从，master1 和master2
+	注意：crc32slot 分片规则，在使用的时候，要求必须先设置好分片规则，再启动mycat。	如果先启动了mycat，再设置分片规则，会导致分片规则失效。需要删除conf目录中的ruledata子目录。ruledata目录中会记录crc32slot 的分片节点， 日志文件命名规则为crc32slot_表名
+<?xml version="1.0"?>
+<!DOCTYPE mycat:schema SYSTEM "schema.dtd">
+<mycat:schema xmlns:mycat="http://io.mycat/">
+	<schema name="TESTDB" checkSQLschema="false" sqlMaxLimit="100">
+		<table name="t_user" dataNode="dn1,dn2,dn3" rule="crc32slot" />
+	</schema>
+	<dataNode name="dn1" dataHost="localhost1" database="db1" />
+	<dataNode name="dn2" dataHost="localhost1" database="db2" />
+	<dataNode name="dn3" dataHost="localhost1" database="db3" />
+	<dataHost name="localhost1" maxCon="1000" minCon="10" balance="1" writeType="0" dbType="mysql" dbDriver="native" switchType="1" slaveThreshold="100">
+		<heartbeat>select user()</heartbeat>
+		<writeHost host="hostM1" url="192.168.11.138:3306" user="root" password="root">
+			<readHost host="hostS1" url="192.168.1.139:3306" user="root" password="root" />
+		</writeHost>
+		<writeHost host="hostM2" url="192.168.12.138:3306" user="root"	password="root">
+			<readHost host="hostS2" url="192.168.2.139:3306" user="root" password="root" />
+		</writeHost>
+	</dataHost>
+</mycat:schema>
+缺陷：可能有IO 延迟问题。
+
+五、数据库集群负载策略
+第一种配置方案：
+<?xml version="1.0"?>
+<!DOCTYPE mycat:schema SYSTEM "schema.dtd">
+<mycat:schema xmlns:mycat="http://io.mycat/">
+	<schema name="TESTDB" checkSQLschema="false" sqlMaxLimit="100">
+		<table name="t_user" dataNode="dn1,dn2,dn3" rule="crc32slot" />
+	</schema>
+	<dataNode name="dn1" dataHost="localhost1" database="db1" />
+	<dataNode name="dn2" dataHost="localhost1" database="db2" />
+	<dataNode name="dn3" dataHost="localhost1" database="db3" />
+	<dataHost name="localhost1" maxCon="1000" minCon="10" balance="1" writeType="0" dbType="mysql" dbDriver="native" switchType="1" slaveThreshold="100">
+		<heartbeat>select user()</heartbeat>
+		<writeHost host="hostM1" url="192.168.11.138:3306" user="root" password="root">
+			<readHost host="hostS2" url="192.168.1.139:3306" user="root" password="root" />
+		</writeHost>
+		<writeHost host="hostM1" url="192.168.12.138:3306" user="root"	password="root">
+			<readHost host="hostS2" url="192.168.2.139:3306" user="root" password="root" />
+		</writeHost>
+	</dataHost>
+</mycat:schema>
+第二种配置方案：
+<?xml version="1.0"?>
+<!DOCTYPE mycat:schema SYSTEM "schema.dtd">
+<mycat:schema xmlns:mycat="http://io.mycat/">
+	<schema name="TESTDB1" checkSQLschema="false" sqlMaxLimit="100">
+		<table name="t_user" dataNode="dn1,dn2,dn3" rule="crc32slot" />
+		<table name="t_admin" dataNode="dn4,dn5,dn6" rule="crc32slot1" />
+	</schema>
+	<dataNode name="dn1" dataHost="localhost1" database="db1" />
+	<dataNode name="dn2" dataHost="localhost1" database="db2" />
+	<dataNode name="dn3" dataHost="localhost1" database="db3" />
+	<dataNode name="dn4" dataHost="localhost2" database="db1" />
+	<dataNode name="dn5" dataHost="localhost2" database="db2" />
+	<dataNode name="dn6" dataHost="localhost2" database="db3" />
+	<dataHost name="localhost1" maxCon="1000" minCon="10" balance="1" writeType="0" dbType="mysql" dbDriver="native" switchType="2" slaveThreshold="100">
+		<heartbeat>show slave status</heartbeat>
+		<writeHost host="hostM1" url="192.168.199.184:3306" user="root"	password="root" />
+		<writeHost host="hostS1" url="192.168.199.116:3306" user="root"	password="root" />
+	</dataHost>
+	<dataHost name="localhost2" maxCon="1000" minCon="10" balance="1" writeType="0" dbType="mysql" dbDriver="native" switchType="2" slaveThreshold="100">
+		<heartbeat>show slave status</heartbeat>
+		<writeHost host="hostM2" url="192.168.199.212:3306" user="root"	password="root" />
+		<writeHost host="hostS2" url="192.168.199.133:3306" user="root"	password="root" />
+	</dataHost>
+</mycat:schema>
+
+1 balance 属性
+	balance=”0”, 不开启读写分离机制，所有读操作都发送到当前可用的writeHost 上
+	balance=”1”，全部的readHost 与stand by writeHost 参与select 语句的负载均衡
+	balance=”2”，所有读操作都随机的在writeHost、readhost 上分发。
+	balance=”3”， 所有读请求随机的分发到writeHost 对应的readhost 执行,writerHost不负担读压力
+2 writeType 属性
+	writeType=”0”, 所有写操作发送到配置的第一个writeHost，第一个挂了切到还生存的第二个writeHost，重新启动后已切换后的为准，切换记录在配置文件中:conf/dnindex.properties（datanode index）
+	writeType=”1”，所有写操作都随机的发送到配置的writeHost，1.5 以后废弃不推荐
+3 switchType 属性
+	也涉及到读写分离问题，可以解决IO 延迟问题。
+	switchType='-1' 表示不自动切换
+	switchType='1' 默认值，表示自动切换
+	switchType='2' 基于MySQL 主从同步的状态决定是否切换读写主机,心跳语句为 show slave status。当心跳监测获取的数据发现了IO 的延迟，则读操作自动定位到writeHost中。如果心跳监测获取的数据没有IO 延迟，则读操作自动定位到readHost 中。建议为不同的表格定位不同的dataHost 节点。
+	注意： 在mycat 中，rule.xml 配置文件中定义的分片规则只能给一个表格使用。如果有多个表格使用同一个分片规则，需要再rule.xml 配置文件中，为每个表格定义一个分片规则。如：
+<tableRule name="crc32slot">
+	<rule>
+		<columns>id</columns>
+		<algorithm>crc32slot</algorithm>
+	</rule>
+</tableRule>
+<tableRule name="crc32slot1">
+	<rule>
+		<columns>id</columns>
+		<algorithm>crc32slot</algorithm>
+	</rule>
+</tableRule>
+
+server.xml是Mycat服务器参数调整和用户授权的配置文件
+schema.xml是逻辑库定义和表以及分片定义的配置文件
+rule.xml是分片规则的配置文件
+--------------------------
+server.xml	Mycat的配置文件，设置账号、参数等
+schema.xml	Mycat对应的物理数据库和数据库表的配置
+rule.xml	Mycat分片（分库分表）规则
